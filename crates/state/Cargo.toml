@@ -6,6 +6,11 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+axum.workspace = true
+rcgen.workspace = true
+ring.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
 artwork.workspace = true
 cli.workspace = true
 async-trait.workspace = true

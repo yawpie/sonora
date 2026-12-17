@@ -102,6 +102,12 @@ struct Missed {
 }
 
 impl Control {
+    /// Current playback and bounded queue sections for the LAN remote.
+    pub(super) fn remote_state(&self, cx: &App) -> (Option<Current>, QueueSnapshot) {
+        let playback = self.playback.read(cx);
+        (current(playback, cx), queue_snapshot(playback, cx))
+    }
+
     pub fn new(
         session: Entity<Session>,
         playback: Entity<Playback>,

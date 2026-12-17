@@ -18,6 +18,7 @@ mod folder;
 mod genre;
 mod history;
 mod home;
+mod jackfruit;
 mod library;
 mod links;
 mod listening;
@@ -81,6 +82,7 @@ pub use folder::FolderShuffle;
 pub use genre::{BrowsePage, GenreDetails, Genres};
 pub use history::{History, HistoryState};
 pub use home::Home;
+pub use jackfruit::{Jackfruit, JackfruitStatus};
 pub use library::{
     Addition, CoverEdit, Leaving, Library, LibraryEvent, LibraryPart, LibraryState, Problem, Ready,
     Shelf, cover_problem,
@@ -303,6 +305,7 @@ pub struct Sonora {
     /// Reads the page of the link the pointer rests on before it is pressed.
     pub ahead: Entity<Ahead>,
     pub control: Entity<Control>,
+    pub jackfruit: Entity<Jackfruit>,
     /// The comments on the song playing, for the right sidebar's Comments panel.
     pub comments: Entity<Comments>,
     pub cover: Entity<Cover>,
@@ -542,6 +545,7 @@ pub fn init(
     let links = cx.new(|cx| Links::new(session.clone(), devices.clone(), settings.clone(), cx));
     let ahead = cx.new(|cx| Ahead::new(session.clone(), library.clone(), cx));
     let control = cx.new(|cx| Control::new(session.clone(), playback.clone(), library.clone(), cx));
+    let jackfruit = cx.new(|_| Jackfruit::default());
     discord::attach(
         playback.clone(),
         settings.clone(),
@@ -558,6 +562,7 @@ pub fn init(
         ai_filter,
         session,
         control,
+        jackfruit,
         comments,
         reposts,
         cover,
