@@ -7,8 +7,10 @@ use i18n::t;
 use music::drm::Origin;
 use music::features::{AiMarks, SkipSegments, Transcodes};
 use music::{Codec, Encoding, Offer, Quality, Transcode};
-use state::{CdmState, Shelf, Sleep, SoloistState};
-use ui::{ActiveTheme as _, Button, Label, MenuItem, OptionCard, Picker, Scrubber, Switch, Text};
+use state::{CdmState, JackfruitStatus, Shelf, Sleep, SoloistState, Sonora};
+use ui::{
+    ActiveTheme as _, Button, Label, MenuItem, OptionCard, Picker, Qr, Scrubber, Switch, Text,
+};
 
 use super::Row;
 use super::rows::{Announced as _, grid};
@@ -44,7 +46,10 @@ impl SettingsView {
             playing.push(Slot::SkipAiMusic);
         }
         playing.extend([Slot::Sleep, Slot::StayAwake]);
-        let mut groups = vec![Group::new("settings-group-playing").rows(playing)];
+        let mut groups = vec![
+            Group::new("settings-group-jackfruit").rows([Slot::Jackfruit]),
+            Group::new("settings-group-playing").rows(playing),
+        ];
         // one level is nothing to choose between, so it is stated in a row rather than offered
         match session.qualities().len() {
             0 => {}
@@ -72,6 +77,59 @@ impl SettingsView {
     pub(super) fn widevine_detail(&self, cx: &App) -> SharedString {
         let (detail, _) = widevine_copy(self.drm.read(cx).state());
         i18n::lookup(detail, None)
+    }
+
+    pub(super) fn jackfruit_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let jackfruit = Sonora::global(cx).jackfruit.clone();
+        let status = &jackfruit.read(cx).status;
+        let (detail, action) = match status {
+            JackfruitStatus::Off => (
+                t!("settings-jackfruit-detail"),
+                t!("settings-jackfruit-pair"),
+            ),
+            JackfruitStatus::Starting => (t!("settings-jackfruit-starting"), t!("common-cancel")),
+            JackfruitStatus::Pairing(_) => (t!("settings-jackfruit-scan"), t!("common-cancel")),
+            JackfruitStatus::Paired => (
+                t!("settings-jackfruit-paired"),
+                t!("settings-jackfruit-stop"),
+            ),
+            JackfruitStatus::Expired => (
+                t!("settings-jackfruit-expired"),
+                t!("settings-jackfruit-renew"),
+            ),
+            JackfruitStatus::Failed => (
+                t!("settings-jackfruit-failed"),
+                t!("settings-jackfruit-pair"),
+            ),
+        };
+        let button = Button::new("jackfruit-connect")
+            .secondary()
+            .small()
+            .label(action)
+            .on_click(cx.listener(|_, _, _, cx| {
+                Sonora::global(cx)
+                    .jackfruit
+                    .clone()
+                    .update(cx, |jackfruit, cx| jackfruit.toggle(cx));
+            }));
+        div()
+            .flex()
+            .flex_col()
+            .child(Row::new(t!("settings-jackfruit"), button).status(detail))
+            .map(|column| {
+                let JackfruitStatus::Pairing(code) = status else {
+                    return column;
+                };
+                let metrics = &cx.theme().metrics;
+                column.child(
+                    div().flex().justify_center().pb_4().child(
+                        Qr::new(code.to_owned())
+                            .size(metrics.cover * 1.5)
+                            .rounded(metrics.pad / 2.),
+                    ),
+                )
+            })
+            .into_any_element()
     }
 
     pub(super) fn playback_row(&self, cx: &mut Context<Self>) -> AnyElement {

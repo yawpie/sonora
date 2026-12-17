@@ -129,6 +129,7 @@ enum Slot {
     LyricsForLocal,
     Normalisation,
     Gapless,
+    Jackfruit,
     SponsorBlock,
     SkipAiMusic,
     KeepTracks,
@@ -494,6 +495,9 @@ impl SettingsView {
         // the Save button stands held while the server it saves is checked, and the field wears a
         // red border from a save that was turned down until one goes through
         let listening = Sonora::global(cx).listening.clone();
+        let jackfruit = Sonora::global(cx).jackfruit.clone();
+        cx.observe(&jackfruit, |this, _, cx| this.remeasure(cx))
+            .detach();
         cx.observe(&listening, |this: &mut Self, listening, cx| {
             let rejected = listening.read(cx).rejected();
             this.sessions_server
@@ -1200,6 +1204,7 @@ impl SettingsView {
                 t!("settings-normalisation-detail"),
             ),
             Slot::Gapless => (t!("settings-gapless"), t!("settings-gapless-detail")),
+            Slot::Jackfruit => (t!("settings-jackfruit"), t!("settings-jackfruit-detail")),
             Slot::SponsorBlock => (
                 t!("settings-sponsorblock"),
                 t!("settings-sponsorblock-detail"),
@@ -1429,6 +1434,7 @@ impl SettingsView {
             Slot::AdaptiveMenu => self.adaptive_menu_row(cx),
             Slot::Normalisation => self.playback_row(cx),
             Slot::Gapless => self.gapless_row(cx),
+            Slot::Jackfruit => self.jackfruit_row(cx),
             Slot::SponsorBlock => self.sponsorblock_row(cx),
             Slot::SkipAiMusic => self.skip_ai_music_row(cx),
             Slot::KeepTracks => self.keep_tracks_row(cx),

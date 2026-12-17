@@ -483,6 +483,13 @@ impl TitleBar {
                     )
                     .item(MenuItem::separator("account-pages"))
                     .item(
+                        MenuItem::new("account-jackfruit", t!("settings-jackfruit"))
+                            .icon("icons/smartphone.svg")
+                            .on_click(|_, _, cx| {
+                                navigate(Destination::Settings(SettingsPage::Playback), cx)
+                            }),
+                    )
+                    .item(
                         MenuItem::new("account-settings", t!("nav-settings"))
                             .icon("icons/settings.svg")
                             .on_click(|_, _, cx| open_settings(cx)),
