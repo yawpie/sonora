@@ -17,6 +17,8 @@ pub use analyzer::{Analyzer, Level, Watch};
 
 mod analyzer;
 mod feed;
+mod pcm;
+pub use pcm::PcmReader;
 
 const N_BANDS: usize = 32;
 const FFT_SIZE: usize = 2048;
@@ -86,6 +88,7 @@ impl Lane {
 /// the same levels on both.
 #[derive(Clone)]
 pub struct Spectrum {
+    pcm: pcm::Output,
     left: Lane,
     right: Lane,
     /// Whether the taps hear the track before the user's volume rather than after it.
@@ -109,6 +112,7 @@ impl Spectrum {
     pub fn new() -> Self {
         Self {
             left: Lane::new(),
+            pcm: pcm::Output::default(),
             right: Lane::new(),
             absolute: Arc::new(AtomicBool::new(false)),
             listeners: Arc::new(AtomicUsize::new(0)),
@@ -180,11 +184,17 @@ impl Spectrum {
             Err(error) => log::error!("spectrum: cannot spawn analyzer thread: {error}"),
         }
         Tap {
+            pcm: self.pcm.attach(),
             feed,
             absolute: self.absolute.clone(),
             listeners: self.listeners.clone(),
             on: false,
         }
+    }
+
+    /// Subscribe to the current output before the desktop volume ramp.
+    pub fn pcm(&self) -> Option<PcmReader> {
+        self.pcm.subscribe()
     }
 }
 
@@ -197,6 +207,7 @@ impl Default for Spectrum {
 /// Where the samples go in. It sits on the source's side of the mixer, so what it hears is the
 /// track's own rate and channel count, not the device's, and those can change with the track.
 pub struct Tap {
+    pcm: pcm::Writer,
     feed: Feed,
     absolute: Arc<AtomicBool>,
     listeners: Arc<AtomicUsize>,
@@ -205,9 +216,15 @@ pub struct Tap {
 }
 
 impl Tap {
+    /// Sends a sample before desktop volume to the paired audio listener, if any.
+    pub fn push_pcm(&mut self, channel: u16, sample: f32) {
+        self.pcm.push(channel, sample);
+    }
+
     /// Declares the format of the frames that follow. Call it before the first sample and on
     /// every change; the analyzer takes it up from exactly the next frame.
     pub fn format(&mut self, rate: u32, channels: u16) {
+        self.pcm.format(rate, channels);
         self.feed.format(rate, channels);
     }
 

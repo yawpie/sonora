@@ -52,6 +52,7 @@ enum Event {
     Paired,
     Expired,
     Snapshot(oneshot::Sender<Value>),
+    Audio(oneshot::Sender<Option<music::Spectrum>>),
     Command(Request, oneshot::Sender<Reply>),
     Failed,
 }
@@ -95,10 +96,19 @@ impl Jackfruit {
                             Event::Paired => this.status = JackfruitStatus::Paired,
                             Event::Expired => this.status = JackfruitStatus::Expired,
                             Event::Failed => this.status = JackfruitStatus::Failed,
+                            Event::Audio(reply) => {
+                                let playback = Sonora::global(cx).playback.read(cx);
+                                reply.send(playback.spectrum(cx)).ok();
+                                return;
+                            }
                             Event::Snapshot(reply) => {
                                 let control = Sonora::global(cx).control.read(cx);
                                 let (current, queue) = control.remote_state(cx);
-                                reply.send(snapshot(current, queue)).ok();
+                                let mut state = snapshot(current, queue);
+                                state["audio"] = json!(
+                                    Sonora::global(cx).playback.read(cx).spectrum(cx).is_some()
+                                );
+                                reply.send(state).ok();
                                 return;
                             }
                             Event::Command(request, reply) => {
@@ -204,6 +214,57 @@ async fn state(
     rx.await
         .map(Json)
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+}
+
+fn wav_header(rate: u32) -> Vec<u8> {
+    // Live PCM has no known end. A reconnect starts a new RIFF stream.
+    let mut bytes = b"RIFF\xff\xff\xff\xffWAVEfmt \x10\0\0\0\x01\0\x02\0".to_vec();
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * 4).to_le_bytes());
+    bytes.extend_from_slice(b"\x04\0\x10\0data\xff\xff\xff\xff");
+    bytes
+}
+
+async fn audio(
+    State(remote): State<Arc<Remote>>,
+    headers: HeaderMap,
+) -> Result<impl axum::response::IntoResponse, StatusCode> {
+    remote.authorize(&headers)?;
+    let (tx, rx) = oneshot::channel();
+    remote.send(Event::Audio(tx))?;
+    let reader = timeout(Duration::from_secs(3), rx)
+        .await
+        .ok()
+        .and_then(|answer| answer.ok())
+        .flatten()
+        .and_then(|spectrum| spectrum.pcm())
+        .ok_or(StatusCode::CONFLICT)?;
+    let stream = futures::stream::unfold(
+        (reader, remote, true),
+        |(mut reader, remote, first)| async move {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !remote.events.is_closed() && Instant::now() < deadline {
+                let (rate, data) = reader.read()?;
+                if !data.is_empty() {
+                    let chunk = if first {
+                        [wav_header(rate), data].concat()
+                    } else {
+                        data
+                    };
+                    return Some((Ok::<_, std::io::Error>(chunk), (reader, remote, false)));
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            None
+        },
+    );
+    Ok((
+        [
+            (header::CONTENT_TYPE, "audio/wav"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        axum::body::Body::from_stream(stream),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -327,6 +388,7 @@ async fn listen(
     let router = Router::new()
         .route("/v1/pair", post(pair))
         .route("/v1/state", get(state))
+        .route("/v1/audio.wav", get(audio))
         .route("/v1/command", post(command))
         .layer(DefaultBodyLimit::max(4096))
         .with_state(remote.clone());
@@ -405,6 +467,12 @@ mod tests {
             parts[4],
             hash.iter().map(|b| format!("{b:02x}")).collect::<String>()
         );
+        let denied = client
+            .get(format!("{root}/audio.wav"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
         let paired: Value = client
             .post(format!("{root}/pair"))
             .json(&json!({"code": parts[5]}))
@@ -421,6 +489,17 @@ mod tests {
                     .send(snapshot(None, QueueSnapshot::default()))
                     .unwrap();
             }
+            if let Some(Event::Audio(reply)) = rx.recv().await {
+                let spectrum = music::Spectrum::new();
+                let mut tap = spectrum.attach();
+                tap.format(48000, 2);
+                reply.send(Some(spectrum)).ok();
+                for _ in 0..20 {
+                    tap.push_pcm(0, 0.5);
+                    tap.push_pcm(1, -0.5);
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
         });
         let state: Value = client
             .get(format!("{root}/state"))
@@ -435,6 +514,16 @@ mod tests {
             state,
             json!({"current": null, "previous": [], "upcoming": [], "truncated": false})
         );
+        let mut audio = client
+            .get(format!("{root}/audio.wav"))
+            .bearer_auth(paired["token"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(audio.status(), StatusCode::OK);
+        let chunk = audio.chunk().await.unwrap().unwrap();
+        assert_eq!(&chunk[..44], wav_header(48000));
+        assert_eq!(&chunk[44..48], &[0, 64, 0, 192]);
         player.await.unwrap();
         server.abort();
     }

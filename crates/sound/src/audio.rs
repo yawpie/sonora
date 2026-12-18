@@ -316,6 +316,7 @@ impl<I: Source> Iterator for Chained<I> {
         }
 
         let equalized = self.equalizer.process(usize::from(place.channel), sample);
+        self.tap.push_pcm(place.channel, equalized);
         let output = equalized * self.current;
         let heard = match self.unscaled {
             true => equalized,
