@@ -11,7 +11,7 @@ use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use cli::commands::{Item, Kind, PlaybackCommand, QueueCommand, Request};
-use cli::wire::{Current, QueueSnapshot, Reply, Track};
+use cli::wire::{Current, QueueEntry, QueueSnapshot, Reply, Track};
 use gpui::{Context, Task};
 use ring::rand::{SecureRandom, SystemRandom};
 use rustls::ServerConfig;
@@ -128,10 +128,15 @@ impl Jackfruit {
 
 fn snapshot(current: Option<Current>, queue: QueueSnapshot) -> Value {
     let track = |item: Track| json!({"title": item.title, "artists": item.artists});
+    let row = |entry: QueueEntry| {
+        let mut item = track(entry.track);
+        item["uid"] = json!(entry.uid);
+        item
+    };
     json!({
         "current": current.map(|now| json!({"state": now.state, "track": track(now.track)})),
-        "previous": queue.previous.into_iter().map(|entry| track(entry.track)).collect::<Vec<_>>(),
-        "upcoming": queue.upcoming.into_iter().map(|entry| track(entry.track)).collect::<Vec<_>>(),
+        "previous": queue.previous.into_iter().map(row).collect::<Vec<_>>(),
+        "upcoming": queue.upcoming.into_iter().map(row).collect::<Vec<_>>(),
         "truncated": queue.truncated,
     })
 }
@@ -198,6 +203,7 @@ async fn state(
 #[derive(Deserialize)]
 struct Command {
     name: String,
+    uid: Option<String>,
     query: Option<String>,
     #[serde(default)]
     local: bool,
@@ -210,6 +216,13 @@ impl Command {
             "play" => play(PlaybackCommand::Play),
             "pause" => play(PlaybackCommand::Pause),
             "next" => play(PlaybackCommand::Next),
+            "previous" => play(PlaybackCommand::Previous),
+            "select" => Request::Queue(QueueCommand::Select {
+                uid: self
+                    .uid
+                    .filter(|id| !id.is_empty())
+                    .ok_or(StatusCode::BAD_REQUEST)?,
+            }),
             "add" | "play-next" => {
                 let query = self.query.as_deref().unwrap_or_default().trim();
                 if query.is_empty()
@@ -455,6 +468,13 @@ mod tests {
             Request::Playback(PlaybackCommand::Next)
         );
         assert!(input(json!({"name":"provider"})).is_err());
+        assert!(input(json!({"name":"select"})).is_err());
+        assert_eq!(
+            input(json!({"name":"select","uid":"row-3"})).unwrap(),
+            Request::Queue(QueueCommand::Select {
+                uid: "row-3".into()
+            })
+        );
         assert!(input(json!({"name":"add","query":" "})).is_err());
         let queued = input(json!({"name":"play-next","query":"song","local":true})).unwrap();
         assert_eq!(

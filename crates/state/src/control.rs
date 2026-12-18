@@ -302,7 +302,8 @@ impl Control {
                 (items, Place::Queue(placement))
             }
             QueueCommand::Play(items) => (items, Place::Now),
-            edit @ (QueueCommand::Remove { .. }
+            edit @ (QueueCommand::Select { .. }
+            | QueueCommand::Remove { .. }
             | QueueCommand::Move { .. }
             | QueueCommand::ClearUpcoming) => {
                 reply.send(self.edit_queue(edit, cx)).ok();
@@ -501,7 +502,7 @@ impl Control {
         reply.send(answer).ok();
     }
 
-    /// Applies a remove, move or clear to the local queue and says how it went. While another
+    /// Applies an edit to the local queue and says how it went. While another
     /// device has playback the queue on show is its own and read-only, so every edit is refused.
     fn edit_queue(&mut self, edit: QueueCommand, cx: &mut Context<Self>) -> Reply {
         if self.playback.read(cx).steered(cx).is_some() {
@@ -509,6 +510,15 @@ impl Control {
         }
         self.playback.update(cx, |playback, cx| {
             let (done, uid) = match edit {
+                QueueCommand::Select { uid } => {
+                    match Sonora::global(cx).queue.read(cx).position(&uid) {
+                        None => return Reply::Failed(Failure::UnknownQueueEntry(uid)),
+                        // Auto-advance may have reached this row since the last snapshot.
+                        Some(QueuePosition::Current) => playback.resume(cx),
+                        Some(_) => playback.play_queue(&uid, cx),
+                    }
+                    return Reply::Done;
+                }
                 QueueCommand::Remove { uid } => (playback.remove_queued(&uid, cx), uid),
                 QueueCommand::Move { uid, gap } => (playback.move_queued(&uid, gap, cx), uid),
                 QueueCommand::ClearUpcoming => {
