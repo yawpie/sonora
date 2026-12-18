@@ -59,6 +59,8 @@ impl Refusal {
 enum QueueEdit {
     /// Play the queue row with the given occurrence id.
     Select { uid: String },
+    /// Seek to a whole second if this queue row is still playing.
+    Seek { uid: String, position: u64 },
     /// Remove an upcoming row by the `uid` printed in `sonora queue --json`.
     Remove { uid: String },
     /// Move an upcoming row to a gap in the upcoming queue.
@@ -374,6 +376,9 @@ fn into_command(args: Args, line: &mut Command) -> Result<CommandType, clap::Err
         Sub::Queue { edit } => match edit {
             None => Request::Queue(QueueCommand::Snapshot),
             Some(QueueEdit::Select { uid }) => Request::Queue(QueueCommand::Select { uid }),
+            Some(QueueEdit::Seek { uid, position }) => {
+                Request::Queue(QueueCommand::Seek { uid, position })
+            }
             Some(QueueEdit::Remove { uid }) => Request::Queue(QueueCommand::Remove { uid }),
             Some(QueueEdit::Move { uid, gap }) => Request::Queue(QueueCommand::Move { uid, gap }),
             Some(QueueEdit::Clear) => Request::Queue(QueueCommand::ClearUpcoming),
@@ -619,7 +624,14 @@ mod tests {
     fn queue_edits_map_to_control_requests() {
         for (args, command) in [
             (
-                &["queue", "select", "row-3"][..],
+                &["queue", "seek", "--", "row-3", "65"][..],
+                QueueCommand::Seek {
+                    uid: "row-3".to_owned(),
+                    position: 65,
+                },
+            ),
+            (
+                &["queue", "select", "--", "row-3"][..],
                 QueueCommand::Select {
                     uid: "row-3".to_owned(),
                 },

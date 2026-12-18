@@ -134,7 +134,13 @@ fn snapshot(current: Option<Current>, queue: QueueSnapshot) -> Value {
         item
     };
     json!({
-        "current": current.map(|now| json!({"state": now.state, "track": track(now.track)})),
+        "current": current.map(|now| json!({
+            "state": now.state,
+            "uid": queue.current.and_then(|entry| entry.uid),
+            "position": now.position,
+            "duration": now.track.duration,
+            "track": track(now.track),
+        })),
         "previous": queue.previous.into_iter().map(row).collect::<Vec<_>>(),
         "upcoming": queue.upcoming.into_iter().map(row).collect::<Vec<_>>(),
         "truncated": queue.truncated,
@@ -204,6 +210,7 @@ async fn state(
 struct Command {
     name: String,
     uid: Option<String>,
+    position: Option<u32>,
     query: Option<String>,
     #[serde(default)]
     local: bool,
@@ -217,12 +224,19 @@ impl Command {
             "pause" => play(PlaybackCommand::Pause),
             "next" => play(PlaybackCommand::Next),
             "previous" => play(PlaybackCommand::Previous),
-            "select" => Request::Queue(QueueCommand::Select {
-                uid: self
+            "select" | "seek" => {
+                let uid = self
                     .uid
                     .filter(|id| !id.is_empty())
-                    .ok_or(StatusCode::BAD_REQUEST)?,
-            }),
+                    .ok_or(StatusCode::BAD_REQUEST)?;
+                Request::Queue(match self.name.as_str() {
+                    "select" => QueueCommand::Select { uid },
+                    _ => QueueCommand::Seek {
+                        uid,
+                        position: self.position.ok_or(StatusCode::BAD_REQUEST)?.into(),
+                    },
+                })
+            }
             "add" | "play-next" => {
                 let query = self.query.as_deref().unwrap_or_default().trim();
                 if query.is_empty()
@@ -469,6 +483,14 @@ mod tests {
         );
         assert!(input(json!({"name":"provider"})).is_err());
         assert!(input(json!({"name":"select"})).is_err());
+        assert!(input(json!({"name":"seek","uid":"row-3"})).is_err());
+        assert_eq!(
+            input(json!({"name":"seek","uid":"row-3","position":0})).unwrap(),
+            Request::Queue(QueueCommand::Seek {
+                uid: "row-3".into(),
+                position: 0
+            })
+        );
         assert_eq!(
             input(json!({"name":"select","uid":"row-3"})).unwrap(),
             Request::Queue(QueueCommand::Select {

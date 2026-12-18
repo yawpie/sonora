@@ -303,6 +303,7 @@ impl Control {
             }
             QueueCommand::Play(items) => (items, Place::Now),
             edit @ (QueueCommand::Select { .. }
+            | QueueCommand::Seek { .. }
             | QueueCommand::Remove { .. }
             | QueueCommand::Move { .. }
             | QueueCommand::ClearUpcoming) => {
@@ -510,6 +511,21 @@ impl Control {
         }
         self.playback.update(cx, |playback, cx| {
             let (done, uid) = match edit {
+                QueueCommand::Seek { uid, position } => {
+                    if playback.queue_uid(QueuePosition::Current, cx).as_ref() != Some(&uid) {
+                        return Reply::Failed(Failure::UnknownQueueEntry(uid));
+                    }
+                    if !matches!(
+                        playback.state(),
+                        PlaybackState::Playing | PlaybackState::Paused
+                    ) || playback
+                        .track()
+                        .is_none_or(|track| track.duration.is_zero())
+                    {
+                        return Reply::Failed(Failure::Unsupported);
+                    }
+                    return play(playback, PlaybackCommand::SeekTime(Time::To(position)), cx);
+                }
                 QueueCommand::Select { uid } => {
                     match Sonora::global(cx).queue.read(cx).position(&uid) {
                         None => return Reply::Failed(Failure::UnknownQueueEntry(uid)),
